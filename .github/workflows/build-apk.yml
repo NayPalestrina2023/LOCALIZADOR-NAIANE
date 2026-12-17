@@ -1,0 +1,78 @@
+name: Build APK
+
+on:
+  push:
+    branches: [ main ]
+  workflow_dispatch: {}
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout código
+        uses: actions/checkout@v4
+
+      - name: Configurar Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: '20'
+
+      - name: Configurar Java (necessário para o Android Gradle)
+        uses: actions/setup-java@v4
+        with:
+          distribution: 'temurin'
+          java-version: '17'
+
+      - name: Configurar Python (para montar o ícone)
+        uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+
+      - name: Instalar dependências do projeto
+        run: npm install
+
+      - name: Instalar Pillow (biblioteca de imagem)
+        run: pip install Pillow
+
+      - name: Adicionar plataforma Android (se ainda não existir)
+        run: |
+          if [ ! -d "android" ]; then
+            npx cap add android
+          fi
+
+      - name: Montar ícone e splash a partir do texto em código (sem upload de imagem)
+        run: |
+          python3 - <<'PYEOF'
+          import base64, io
+          from PIL import Image
+
+          with open("resources/icon_base64.txt") as f:
+              b64 = f.read().strip()
+          data = base64.b64decode(b64)
+
+          icon = Image.open(io.BytesIO(data)).convert("RGBA")
+          icon.save("resources/icon.png")
+
+          splash = Image.new("RGBA", (2732, 2732), (0, 0, 0, 255))
+          tam = 900
+          icon_r = icon.resize((tam, tam))
+          pos = ((2732 - tam) // 2, (2732 - tam) // 2)
+          splash.paste(icon_r, pos, icon_r)
+          splash.save("resources/splash.png")
+          PYEOF
+
+      - name: Gerar ícones e splash screen para o Android
+        run: npx @capacitor/assets generate --android
+
+      - name: Sincronizar arquivos web com o projeto Android
+        run: npx cap sync android
+
+      - name: Gerar APK (debug, pronto para instalar)
+        working-directory: android
+        run: chmod +x gradlew && ./gradlew assembleDebug
+
+      - name: Publicar APK gerado
+        uses: actions/upload-artifact@v4
+        with:
+          name: EncontrarDispositivo-apk
+          path: android/app/build/outputs/apk/debug/app-debug.apk
